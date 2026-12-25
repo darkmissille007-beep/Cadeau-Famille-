@@ -61,11 +61,14 @@ const DEFAULT_PARENTS = { "laurence": "meres", "vincent": "peres" };
 const PARENTS = ["meres", "peres"];
 const key = name => String(name).trim().toLowerCase().normalize("NFC");
 const parentOf = p => p.parent !== undefined ? p.parent : (DEFAULT_PARENTS[key(p.name)] || null);
+// Destinataires d'un cadeau ou d'une suggestion : la personne + son conjoint pour un cadeau partagé (couple qui vit ensemble).
+const recipients = g => [g.for, ...(Array.isArray(g.also) ? g.also : [])];
+const isRec = (g, id) => !!id && recipients(g).includes(id);
 const validCode = c => typeof c === "string" && /^[0-9]{4,12}$/.test(c.trim());
 
 async function stateFor(st, me, people) {
   // Les dates d'anniversaire ne sont visibles qu'une fois connecté.
-  const withBday = p => me ? { ...publicPerson(p), birthday: bdayOf(p), parent: parentOf(p) } : publicPerson(p);
+  const withBday = p => me ? { ...publicPerson(p), birthday: bdayOf(p), parent: parentOf(p), partner: p.partner || null } : publicPerson(p);
   const out = { me: me ? withBday(me) : null, people: people.map(withBday), needsSetup: people.length === 0 };
   if (!me) return out;
   if (MODE === "cadeaux") {
@@ -73,14 +76,16 @@ async function stateFor(st, me, people) {
     out.gifts = []; out.hidden = 0;
     for (const g of gifts) {
       // Une fois reçu, le cadeau n'est plus une surprise : il apparaît dans l'historique de la personne, avec qui l'a offert.
-      if (g.receivedAt) { out.gifts.push(g.for === me.id ? { ...g, reservedBy: null } : g); continue; }
-      if (g.for === me.id && g.addedBy !== me.id) { out.hidden++; continue; } // la surprise reste cachée, même dans les données
-      out.gifts.push(g.for === me.id ? { ...g, reservedBy: null, givenBy: null } : g);
+      const mine = isRec(g, me.id);
+      if (g.receivedAt) { out.gifts.push(mine ? { ...g, reservedBy: null } : g); continue; }
+      // Cachée si ajoutée par quelqu'un qui n'en est pas destinataire (ancienne idée surprise) ; un cadeau partagé ajouté par le conjoint reste visible.
+      if (mine && !isRec(g, g.addedBy)) { out.hidden++; continue; } // la surprise reste cachée, même dans les données
+      out.gifts.push(mine ? { ...g, reservedBy: null, givenBy: null } : g);
     }
     // Suggestions anonymes : la personne visée les voit sans l'auteur ; l'auteur voit seulement les siennes en attente.
     const sugg = await list(st, "sugg/");
-    out.suggestions = sugg.filter(x => x.for === me.id).map(({ from, ...x }) => x);
-    out.sent = sugg.filter(x => x.from === me.id && x.for !== me.id);
+    out.suggestions = sugg.filter(x => isRec(x, me.id)).map(({ from, ...x }) => x);
+    out.sent = sugg.filter(x => x.from === me.id && !isRec(x, me.id));
   } else {
     out.courses = await list(st, "course/");
     out.stays = (await list(st, "stay/")).sort((a, b) => a.start < b.start ? -1 : 1);
@@ -177,39 +182,76 @@ export default async (req) => {
     await st.setJSON("person/" + p.id, { ...p, parent: v });
     return json({ ok: true });
   }
+  if (t === "setPartner") {
+    // Couple qui vit ensemble : lien réciproque, réglé par l'organisateur.
+    if (!me.isAdmin) return fail("Seul l'organisateur peut changer ce réglage.", 403);
+    const p = byId[str(body.id, 40)];
+    if (!p) return fail("Personne introuvable.", 404);
+    const q = body.partner ? byId[str(body.partner, 40)] : null;
+    if (body.partner && (!q || q.id === p.id)) return fail("Choisissez une autre personne de la famille.");
+    const upd = {};
+    const set = (person, partner) => { upd[person.id] = { ...(upd[person.id] || person), partner }; };
+    for (const x of [p, q]) if (x && x.partner && byId[x.partner]) set(byId[x.partner], null); // on défait les anciens couples
+    set(p, q ? q.id : null);
+    if (q) set(q, p.id);
+    for (const id in upd) await st.setJSON("person/" + id, upd[id]);
+    return json({ ok: true });
+  }
   if (t === "removePerson") {
     if (!me.isAdmin) return fail("Seul l'organisateur peut retirer quelqu'un.", 403);
     if (body.id === me.id) return fail("Vous ne pouvez pas vous retirer vous-même.");
     if (!byId[body.id]) return fail("Personne introuvable.", 404);
     await st.delete("person/" + body.id);
-    if (MODE === "cadeaux") for (const x of await list(st, "sugg/")) if (x.for === body.id || x.from === body.id) await st.delete("sugg/" + x.id);
+    for (const p of people) if (p.partner === body.id) await st.setJSON("person/" + p.id, { ...p, partner: null });
+    if (MODE === "cadeaux") {
+      for (const x of await list(st, "sugg/")) if (isRec(x, body.id) || x.from === body.id) await st.delete("sugg/" + x.id);
+      for (const g of await list(st, "gift/")) if ((g.also || []).includes(body.id)) await st.setJSON("gift/" + g.id, { ...g, also: g.also.filter(i => i !== body.id) });
+    }
     return json({ ok: true });
   }
 
   if (MODE === "cadeaux") {
     const getGift = async id => (await st.get("gift/" + str(id, 40), { type: "json" }));
     // Champs communs à une idée et à une suggestion ; renvoie un message d'erreur ou les champs propres.
+    // b.shared : cadeau pour le couple (la personne et la personne avec qui elle vit).
     const ideaFields = (forId, b) => {
       const title = str(b.title, 120);
       if (!title) return "Indiquez une idée.";
       if (PARENTS.includes(b.occasion) && parentOf(byId[forId]) !== b.occasion)
         return (b.occasion === "meres" ? "La fête des mères" : "La fête des pères") + " ne concerne pas " + byId[forId].name + ".";
+      let also = [];
+      if (b.shared) {
+        const partner = byId[byId[forId].partner];
+        if (!partner) return byId[forId].name + " n'est en couple avec personne dans la famille (réglage dans « Gérer la famille »).";
+        if (PARENTS.includes(b.occasion)) return "Un cadeau pour le couple ne peut pas être pour la fête des mères ou des pères.";
+        also = [partner.id];
+      }
       const link = str(b.link, 500), price = parseFloat(String(b.price ?? "").replace(",", "."));
-      return { title, link: /^https?:\/\//i.test(link) ? link : "", price: isFinite(price) && price >= 0 ? Math.round(price * 100) / 100 : null, note: str(b.note, 300), occasion: OCCASIONS.includes(b.occasion) ? b.occasion : "" };
+      return { title, link: /^https?:\/\//i.test(link) ? link : "", price: isFinite(price) && price >= 0 ? Math.round(price * 100) / 100 : null, note: str(b.note, 300), occasion: OCCASIONS.includes(b.occasion) ? b.occasion : "", also };
     };
     // Pas de doublon : même titre à la casse, aux accents, à la ponctuation et au pluriel près (« Lego », « LEGOS » → même idée).
     const same = (a, b) => norm(a) === norm(b);
+    // Idée déjà présente dans la liste visible d'un des destinataires (les idées cachées, surprises, ne sont pas comparées).
+    const dupFor = async (recs, title, exceptId) => {
+      for (const g of await list(st, "gift/")) {
+        if (g.id === exceptId || g.receivedAt || !isRec(g, g.addedBy) || !same(g.title, title)) continue;
+        const r = recs.find(id => isRec(g, id));
+        if (r) return { g, r };
+      }
+      return null;
+    };
+    const dupMsg = (d, verb = "est") => "« " + d.g.title + " » " + verb + " déjà dans " + (d.r === me.id ? "votre liste." : "la liste de " + (byId[d.r]?.name || "cette personne") + ".");
+    const dropSuggestions = async (recs, title) => { for (const x of await list(st, "sugg/")) if (recs.some(id => isRec(x, id)) && same(x.title, title)) await st.delete("sugg/" + x.id); };
     if (t === "addGift") {
       // Chacun ne remplit que sa propre liste ; pour les autres, on passe par une suggestion anonyme.
       if (body.for !== me.id) return fail("Vous ne pouvez ajouter des idées que sur votre propre liste. Envoyez plutôt une suggestion anonyme.", 403);
       const f = ideaFields(me.id, body);
       if (typeof f === "string") return fail(f);
-      // On ne compare qu'aux idées que la personne voit : les idées cachées (surprises) ne doivent pas se trahir.
-      const dup = (await list(st, "gift/")).find(g => g.for === me.id && g.addedBy === me.id && !g.receivedAt && same(g.title, f.title));
-      if (dup) return fail("« " + dup.title + " » est déjà dans votre liste.", 409);
+      const recs = [me.id, ...f.also];
+      const d = await dupFor(recs, f.title);
+      if (d) return fail(dupMsg(d), 409);
       await st.setJSON("gift/" + (f.id = newId()), { ...f, for: me.id, addedBy: me.id, reservedBy: null, createdAt: Date.now() });
-      // Une suggestion reçue identique devient inutile : on la retire.
-      for (const x of await list(st, "sugg/")) if (x.for === me.id && same(x.title, f.title)) await st.delete("sugg/" + x.id);
+      await dropSuggestions(recs, f.title); // une suggestion identique devient inutile
       return json({ ok: true });
     }
     if (t === "suggest") {
@@ -218,13 +260,14 @@ export default async (req) => {
       if (to.id === me.id) return fail("Ajoutez plutôt l'idée directement à votre liste.");
       const f = ideaFields(to.id, body);
       if (typeof f === "string") return fail(f);
-      const inList = (await list(st, "gift/")).find(g => g.for === to.id && !g.receivedAt && same(g.title, f.title));
-      if (inList) return fail("« " + inList.title + " » est déjà dans la liste de " + to.name + ".", 409);
-      const all = (await list(st, "sugg/")).filter(x => x.for === to.id);
+      const recs = [to.id, ...f.also];
+      if (recs.includes(me.id)) return fail("Ajoutez plutôt l'idée directement à votre liste, en cadeau pour le couple.");
+      const inList = (await list(st, "gift/")).find(g => !g.receivedAt && recs.some(id => isRec(g, id)) && same(g.title, f.title));
+      if (inList) return fail("« " + inList.title + " » est déjà dans la liste de " + byId[recs.find(id => isRec(inList, id))].name + ".", 409);
+      const all = (await list(st, "sugg/")).filter(x => recs.some(id => isRec(x, id)));
       const twin = all.find(x => same(x.title, f.title));
       if (twin) return fail(twin.from === me.id ? "Vous avez déjà suggéré « " + twin.title + " » à " + to.name + "." : "« " + twin.title + " » a déjà été suggérée à " + to.name + ".", 409);
-      const pending = all.filter(x => x.from === me.id);
-      if (pending.length >= 10) return fail("Vous avez déjà 10 suggestions en attente pour " + to.name + ".", 429);
+      if (all.filter(x => x.from === me.id && x.for === to.id).length >= 10) return fail("Vous avez déjà 10 suggestions en attente pour " + to.name + ".", 429);
       const id = newId();
       await st.setJSON("sugg/" + id, { ...f, id, for: to.id, from: me.id, createdAt: Date.now() });
       return json({ ok: true });
@@ -232,33 +275,35 @@ export default async (req) => {
     if (t === "acceptSuggestion" || t === "declineSuggestion" || t === "withdrawSuggestion") {
       const x = await st.get("sugg/" + str(body.id, 40), { type: "json" });
       if (!x) return fail("Cette suggestion n'existe plus.", 404);
-      if (t === "withdrawSuggestion" ? x.from !== me.id : x.for !== me.id) return fail("Cette suggestion n'existe plus.", 404);
+      if (t === "withdrawSuggestion" ? x.from !== me.id : !isRec(x, me.id)) return fail("Cette suggestion n'existe plus.", 404);
       if (t === "acceptSuggestion") {
         const { from, ...f } = x;
-        const dup = (await list(st, "gift/")).find(g => g.for === me.id && g.addedBy === me.id && !g.receivedAt && same(g.title, f.title));
-        if (dup) { await st.delete("sugg/" + x.id); return json({ ok: true, info: "« " + dup.title + " » était déjà dans votre liste." }); }
-        await st.setJSON("gift/" + (f.id = newId()), { ...f, for: me.id, addedBy: me.id, fromSuggestion: true, reservedBy: null, createdAt: Date.now() });
+        const recs = recipients(x);
+        const d = await dupFor(recs, f.title);
+        if (d) { await st.delete("sugg/" + x.id); return json({ ok: true, info: dupMsg(d, "était") }); }
+        // Celui qui accepte devient le « propriétaire » ; l'autre membre du couple reste destinataire.
+        await st.setJSON("gift/" + (f.id = newId()), { ...f, for: me.id, also: recs.filter(id => id !== me.id), addedBy: me.id, fromSuggestion: true, reservedBy: null, createdAt: Date.now() });
       }
       await st.delete("sugg/" + x.id);
       return json({ ok: true });
     }
     const g = await getGift(body.id);
     if (!g) return fail("Cette idée n'existe plus.", 404);
-    if (g.for === me.id && g.addedBy !== me.id && !g.receivedAt) return fail("Cette idée n'existe plus.", 404);
+    if (isRec(g, me.id) && !isRec(g, g.addedBy) && !g.receivedAt) return fail("Cette idée n'existe plus.", 404);
     if (t === "markReceived") {
       // Coché par la personne qui l'a reçu, par celle qui l'a offert (elle l'avait réservé), ou par l'organisateur.
-      const isGiver = g.reservedBy === me.id && g.for !== me.id;
-      if (g.for !== me.id && !isGiver && !me.isAdmin) return fail("Seule la personne qui l'a reçu ou celle qui l'a offert peut le cocher.", 403);
+      const isGiver = g.reservedBy === me.id && !isRec(g, me.id);
+      if (!isRec(g, me.id) && !isGiver && !me.isAdmin) return fail("Seule la personne qui l'a reçu ou celle qui l'a offert peut le cocher.", 403);
       if (g.receivedAt) return fail("Ce cadeau est déjà coché comme reçu.", 409);
       // « Qui l'a offert » : une personne de la famille, « auto » (celle qui l'avait réservé, si quelqu'un l'a fait) ou personne de la liste.
       let giver = isGiver ? me.id : body.givenBy === "auto" ? (g.reservedBy || null) : (body.givenBy || null);
-      if (giver && (!byId[giver] || giver === g.for)) return fail("Choisissez qui a offert ce cadeau.");
+      if (giver && (!byId[giver] || isRec(g, giver))) return fail("Choisissez qui a offert ce cadeau.");
       await st.setJSON("gift/" + g.id, { ...g, receivedAt: Date.now(), givenBy: giver });
       return json({ ok: true });
     }
     if (t === "unmarkReceived") {
       if (!g.receivedAt) return fail("Ce cadeau n'est pas coché comme reçu.", 409);
-      if (g.for !== me.id && g.givenBy !== me.id && !me.isAdmin) return fail("Seule la personne qui l'a reçu peut décocher ce cadeau.", 403);
+      if (!isRec(g, me.id) && g.givenBy !== me.id && !me.isAdmin) return fail("Seule la personne qui l'a reçu peut décocher ce cadeau.", 403);
       const { receivedAt, givenBy, ...rest } = g;
       await st.setJSON("gift/" + g.id, rest);
       return json({ ok: true });
@@ -268,19 +313,20 @@ export default async (req) => {
       // Modifiable par son auteur (ou l'organisateur) tant que personne n'a décidé de l'offrir.
       if (g.addedBy !== me.id && !me.isAdmin) return fail("Seule la personne qui a ajouté l'idée peut la modifier.", 403);
       // La personne concernée ne doit pas apprendre qu'on va lui offrir : message neutre pour elle.
-      if (g.reservedBy) return fail(g.for === me.id ? "Cette idée ne peut plus être modifiée. Ajoutez plutôt une nouvelle idée avec vos précisions." : "Quelqu'un a déjà décidé d'offrir cette idée : elle ne peut plus être modifiée.", 409);
+      if (g.reservedBy) return fail(isRec(g, me.id) ? "Cette idée ne peut plus être modifiée. Ajoutez plutôt une nouvelle idée avec vos précisions." : "Quelqu'un a déjà décidé d'offrir cette idée : elle ne peut plus être modifiée.", 409);
       // Une suggestion acceptée garde son titre (elle ne peut pas être effacée, donc pas remplacée non plus).
       const b = g.fromSuggestion && !me.isAdmin ? { ...body, title: g.title } : body;
       const f = ideaFields(g.for, b);
       if (typeof f === "string") return fail(f);
-      const twin = (await list(st, "gift/")).find(x => x.id !== g.id && x.for === g.for && !x.receivedAt && (g.for !== me.id || x.addedBy === me.id) && same(x.title, f.title));
-      if (twin) return fail("« " + twin.title + " » est déjà dans " + (g.for === me.id ? "votre liste." : "la liste de " + (byId[g.for]?.name || "cette personne") + "."), 409);
+      const recs = [g.for, ...f.also];
+      const d = await dupFor(recs, f.title, g.id);
+      if (d) return fail(dupMsg(d), 409);
       await st.setJSON("gift/" + g.id, { ...g, ...f, updatedAt: Date.now() });
-      if (g.for === me.id) for (const x of await list(st, "sugg/")) if (x.for === me.id && same(x.title, f.title)) await st.delete("sugg/" + x.id);
+      await dropSuggestions(recs, f.title);
       return json({ ok: true });
     }
     if (t === "reserve") {
-      if (g.for === me.id) return fail("Vous ne pouvez pas vous offrir votre propre cadeau ici.");
+      if (isRec(g, me.id)) return fail("Vous ne pouvez pas vous offrir votre propre cadeau ici.");
       if (g.reservedBy && g.reservedBy !== me.id) return fail("Quelqu'un l'offre déjà.", 409);
       await st.setJSON("gift/" + g.id, { ...g, reservedBy: me.id });
       return json({ ok: true });

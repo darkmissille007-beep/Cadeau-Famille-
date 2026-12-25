@@ -65,3 +65,10 @@ Le glisser-déposer « Netlify Drop » ne suffit pas : il ne publie pas le serve
 - Un cadeau coché quitte la liste d'envies et rejoint « Mes cadeaux reçus », classé par année, avec la date et qui l'a offert. La surprise étant passée, la personne voit alors qui le lui a offert.
 - En cas d'erreur, « Décocher » le remet dans la liste (la personne qui l'a reçu, celle qui l'a offert, ou l'organisateur).
 - Un cadeau reçu ne bloque pas les doublons : on peut redemander la même chose l'année suivante.
+
+## Cadeaux pour un couple
+- Dans « Gérer la famille », l'organisateur indique qui vit en couple (« En couple avec… »). Le lien vaut dans les deux sens.
+- En ajoutant une envie, une personne en couple choisit « Pour moi » ou « Pour nous deux ». Pour une suggestion anonyme, on choisit « Pour le couple ».
+- Un cadeau pour le couple apparaît dans les deux listes, avec l'étiquette « Pour Laurence et Vincent » ; il ne s'offre qu'une fois, et aucun des deux ne voit qui l'a réservé.
+- Les deux peuvent le cocher « reçu », et une suggestion pour le couple arrive chez les deux (le premier qui accepte ou refuse décide).
+- Pas de cadeau pour le couple pour la fête des mères ou des pères.
