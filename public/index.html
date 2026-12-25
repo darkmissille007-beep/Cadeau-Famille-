@@ -227,6 +227,15 @@ form.add .row{grid-column:1/-1;display:flex;gap:8px;justify-content:space-betwee
 
 .list{display:flex;flex-direction:column;gap:12px}
 .gift{position:relative;background:linear-gradient(var(--ribbon),var(--ribbon)) left top/6px 100% no-repeat,var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px 14px 22px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px}
+.gift.got{background:linear-gradient(var(--gold),var(--gold)) left top/6px 100% no-repeat,var(--paper)}
+.gift.got .title>span:first-child::before{content:"✓ ";color:var(--accent);font-weight:800}
+form.recv-form{background:var(--surface);border:1.5px solid var(--accent);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+form.recv-form .lbl{font-weight:700;color:var(--accent);display:flex;gap:6px;align-items:center}
+form.recv-form .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+form.recv-form select{flex:1 1 220px}
+details.year{margin-top:10px}
+details.year>summary{cursor:pointer;font-weight:700;color:var(--muted);padding:6px 0;list-style-position:inside}
+details.year>.list{margin-top:8px}
 .gift.taken{background:linear-gradient(var(--accent),var(--accent)) left top/6px 100% no-repeat,var(--paper)}
 .gift.taken .title{color:var(--muted)}
 .gift .title{font-weight:700;font-size:17px;overflow-wrap:anywhere;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
@@ -594,7 +603,9 @@ setInterval(()=>{if(document.hidden)return;const a=document.activeElement;if(a&&
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()});
 
 const eur=n=>new Intl.NumberFormat("fr-FR",{style:"currency",currency:"EUR",maximumFractionDigits:n%1?2:0}).format(n);
-const giftsFor=pid=>S.d.gifts.filter(g=>g.for===pid);
+const giftsFor=pid=>S.d.gifts.filter(g=>g.for===pid&&!g.receivedAt);
+const receivedFor=pid=>S.d.gifts.filter(g=>g.for===pid&&g.receivedAt).sort((a,b)=>b.receivedAt-a.receivedAt);
+const dateFr=ts=>new Date(ts).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"});
 
 function renderApp(){
   const d=S.d;
@@ -659,7 +670,8 @@ function renderGifts(){
     sentBox,
     sentBox?h("div",{class:"sugg-h"},ico("gift"),"Sa liste"):null,
     mine&&d.hidden?h("p",{class:"secret"},ico("lock"),d.hidden+" idée"+(d.hidden>1?"s":"")+" ajoutée"+(d.hidden>1?"s":"")+" par la famille "+(d.hidden>1?"restent cachées":"reste cachée")+" pour garder la surprise."):null,
-    h("div",{class:"list"},items.length?items:h("div",{class:"empty"},ico("gift"),mine?"Notez ce qui vous ferait plaisir"+(f==="anniv"?" pour votre anniversaire":POUR[f]||"")+".":"Pas encore d'idée dans la liste de "+p.name+(f==="anniv"?" pour son anniversaire":POUR[f]||"")+". Suggérez-lui une idée, anonymement !")));
+    h("div",{class:"list"},items.length?items:h("div",{class:"empty"},ico("gift"),mine?"Notez ce qui vous ferait plaisir"+(f==="anniv"?" pour votre anniversaire":POUR[f]||"")+".":"Pas encore d'idée dans la liste de "+p.name+(f==="anniv"?" pour son anniversaire":POUR[f]||"")+". Suggérez-lui une idée, anonymement !")),
+    historyBox(p,mine));
   if(focus&&form[focus])form[focus].focus();
 }
 function ideaCard(g,cls,actions,byline){
@@ -692,15 +704,41 @@ function editForm(g){
     h("div",{class:"row"},h("span",{class:"by",text:lockTitle?"Le titre d'une suggestion acceptée ne change pas ; le reste peut être précisé.":"Modifiable tant que personne n'a décidé de l'offrir."}),
       h("span",{class:"acts"},h("button",{type:"button",class:"ghost",onclick:close},"Annuler"),h("button",{class:"primary",type:"submit"},"Enregistrer"))));
 }
+function receiveForm(g,mine){
+  const p=S.d.people.find(x=>x.id===g.for)||{},close=()=>{S.ui.recv=null;render()};
+  const sel=h("select",{"aria-label":"Qui l'a offert"},
+    h("option",{value:"auto",text:"Je ne sais pas / quelqu'un hors de la famille"}),
+    ...S.d.people.filter(x=>x.id!==g.for).map(x=>h("option",{value:x.id,text:x.name+(isMe(x.id)?" (moi)":"")})));
+  return h("form",{class:"recv-form",onsubmit:async e=>{e.preventDefault();
+      if(await act({type:"markReceived",id:g.id,givenBy:sel.value},mine?"Coché ! Il rejoint vos cadeaux reçus.":"Coché comme reçu par "+p.name+".")){S.ui.recv=null;render()}}},
+    h("div",{class:"lbl"},ico("check"),mine?"Vous avez reçu « "+g.title+" » ?":p.name+" a reçu « "+g.title+" » ?"),
+    h("div",{class:"row"},h("span",{class:"by",text:mine?"Qui vous l'a offert ?":"Qui l'a offert ?"}),sel),
+    h("div",{class:"row"},h("span",{class:"by",style:"flex:1",text:(mine?"Il passera dans vos cadeaux reçus":"Il passera dans ses cadeaux reçus")+" et pourra être décoché en cas d'erreur."}),
+      h("button",{type:"button",class:"ghost",onclick:close},"Annuler"),h("button",{class:"primary",type:"submit"},"Valider")));
+}
+function historyBox(p,mine){
+  const got=receivedFor(p.id);if(!got.length)return null;
+  const me=S.d.me,years={};
+  for(const g of got)(years[new Date(g.receivedAt).getFullYear()]||(years[new Date(g.receivedAt).getFullYear()]=[])).push(g);
+  const ys=Object.keys(years).sort((a,b)=>b-a);
+  return [h("div",{class:"sugg-h"},ico("check"),mine?"Mes cadeaux reçus":"Cadeaux reçus par "+p.name,h("span",{class:"c",text:got.length})),
+    ...ys.map((y,i)=>h("details",{class:"year",open:(S.ui.yo||{})[p.id+y]??i===0,ontoggle:e=>{(S.ui.yo||(S.ui.yo={}))[p.id+y]=e.target.open}},h("summary",{text:"En "+y+" · "+years[y].length+" cadeau"+(years[y].length>1?"x":"")}),
+      h("div",{class:"list"},...years[y].map(g=>{const k="ungot:"+g.id,can=mine||isMe(g.givenBy)||me.isAdmin;
+        return ideaCard(g,"gift got",can?h("div",{class:"acts"},h("button",{class:"ghost",onclick:()=>{if(askConfirm(k))act({type:"unmarkReceived",id:g.id},"Cadeau décoché : il revient dans la liste.")}},S.ui.confirm===k?"Confirmer":"Décocher")):null,
+          h("span",{class:"by",text:"Reçu le "+dateFr(g.receivedAt)+(g.givenBy?" · offert par "+(isMe(g.givenBy)?"moi":pname(g.givenBy)):"")}))}))))];
+}
 function giftCard(g,mine){
   const me=S.d.me,k="del:"+g.id;
   if(S.ui.edit===g.id)return editForm(g);
+  if(S.ui.recv===g.id)return receiveForm(g,mine);
   const canEdit=(g.addedBy===me.id||me.isAdmin)&&!g.reservedBy;
   const status=!mine&&g.reservedBy?h("span",{class:"pill"},ico("check"),isMe(g.reservedBy)?"Je l'offre":"Offert par "+pname(g.reservedBy)):null;
   const canDel=(g.addedBy===me.id&&!g.fromSuggestion)||me.isAdmin;
   const actions=h("div",{class:"acts"},
     !mine&&!g.reservedBy?h("button",{class:"gift-btn",onclick:()=>act({type:"reserve",id:g.id},"C'est noté : vous l'offrez.")},ico("gift"),"Je l'offre"):null,
     !mine&&g.reservedBy&&(isMe(g.reservedBy)||me.isAdmin)?h("button",{class:"ghost",onclick:()=>act({type:"unreserve",id:g.id})},"Annuler"):null,
+    mine||(me.isAdmin&&!isMe(g.reservedBy))?h("button",{class:"ghost",onclick:()=>{S.ui.recv=g.id;render()}},ico("check"),mine?" Je l'ai reçu":" Marquer reçu"):null,
+    !mine&&isMe(g.reservedBy)?h("button",{class:"primary",onclick:()=>{const k2="got:"+g.id;if(askConfirm(k2))act({type:"markReceived",id:g.id},"Bravo ! Le cadeau est coché comme offert.")}},ico("check"),S.ui.confirm==="got:"+g.id?" Confirmer : c'est offert":" C'est offert"):null,
     canEdit?h("button",{class:"ghost",onclick:()=>{S.ui.edit=g.id;S.ui.editVals=null;render();setTimeout(()=>{const f=document.querySelector("form.edit-form input:not([readonly])");if(f)f.focus()})}},ico("pencil")," Modifier"):null,
     canDel?h("button",{class:"ghost danger",onclick:()=>{if(askConfirm(k))act({type:"deleteGift",id:g.id},"Idée supprimée.")}},S.ui.confirm===k?"Confirmer la suppression":"Supprimer"):null);
   const by=g.fromSuggestion?"Suggestion acceptée"+(mine&&!me.isAdmin?" · seul "+adminName()+" peut l'effacer":""):g.addedBy===g.for?(mine?"Mon idée":"Son idée"):"Idée de "+pname(g.addedBy);

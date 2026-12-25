@@ -58,3 +58,10 @@ Le glisser-déposer « Netlify Drop » ne suffit pas : il ne publie pas le serve
 - Seule la personne qui a ajouté l'idée (ou l'organisateur) peut la modifier.
 - Pour une suggestion acceptée, le titre ne change pas (elle ne peut pas être effacée, donc pas remplacée non plus) ; le lien, le prix, la précision et l'occasion restent modifiables.
 - Pour garder la surprise, la personne concernée ne voit pas pourquoi une de ses idées est figée : elle reçoit un message neutre.
+
+## Cadeaux reçus (l'appli sert d'une année à l'autre)
+- Sur sa liste, chacun coche « Je l'ai reçu » et indique qui le lui a offert (ou « Je ne sais pas » : c'est alors la personne qui l'avait réservé, s'il y en a une).
+- Celui qui offre peut aussi cocher « C'est offert » sur l'idée qu'il avait réservée. L'organisateur peut cocher pour n'importe qui (« Marquer reçu »).
+- Un cadeau coché quitte la liste d'envies et rejoint « Mes cadeaux reçus », classé par année, avec la date et qui l'a offert. La surprise étant passée, la personne voit alors qui le lui a offert.
+- En cas d'erreur, « Décocher » le remet dans la liste (la personne qui l'a reçu, celle qui l'a offert, ou l'organisateur).
+- Un cadeau reçu ne bloque pas les doublons : on peut redemander la même chose l'année suivante.
