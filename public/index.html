@@ -246,6 +246,8 @@ details.year>.list{margin-top:8px}
 .gift a{color:var(--link);overflow-wrap:anywhere;font-weight:700}
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;border-radius:6px;padding:1px 7px;background:var(--gold-soft);color:var(--fg);white-space:nowrap}
 .tag .ico{color:var(--gold)}
+.tag.duo{background:var(--accent-soft);color:var(--accent)}
+.tag.duo .ico{color:var(--accent)}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--accent-soft);color:var(--accent)}
 .by{font-size:13px;color:var(--muted)}
 .sugg-h{display:flex;align-items:center;gap:8px;margin:18px 0 10px;font-family:var(--display);font-size:20px;font-weight:800}
@@ -415,6 +417,7 @@ const ICONS={
   lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   mask:'<path d="M3 8c3-1.5 15-1.5 18 0 0 6-3 9-5 9-1.5 0-2.5-2-4-2s-2.5 2-4 2c-2 0-5-3-5-9z"/><path d="M7.5 11.5h2M14.5 11.5h2"/>',
   pencil:'<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  duo:'<circle cx="8.5" cy="8" r="3"/><circle cx="16" cy="9" r="2.6"/><path d="M3 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M13.6 14.4c.8-.3 1.6-.4 2.4-.4 2.3 0 4.2 1.5 4.8 4.4"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   heart:'<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>',
   tie:'<path d="M9.5 3h5l-1.2 3.2L15.5 16 12 21l-3.5-5 2.2-9.8z"/><path d="M10.7 6.2h2.6"/>',
@@ -572,13 +575,15 @@ function renderPanel(){
   }
   const last=S.ui.lastCode;
   fill(box,h("h3",{text:"La famille"}),
-    h("p",{class:"meta",text:"Chaque personne entre avec son prénom et son code. Transmettez le code en privé (SMS, de vive voix). « Maman » ou « Papa » : la personne est concernée par la fête des mères ou des pères."}),
+    h("p",{class:"meta",text:"Chaque personne entre avec son prénom et son code. Transmettez le code en privé (SMS, de vive voix). « Maman » ou « Papa » : la personne est concernée par la fête des mères ou des pères. « En couple avec » : les deux peuvent recevoir des cadeaux pour le couple."}),
     last?h("p",{class:"code-note"},"Code de "+last.name+" : ",h("strong",{class:"code-val",text:last.code}),h("button",{type:"button",class:"ghost",onclick:async()=>{try{await navigator.clipboard.writeText(last.code);toast("Code copié.")}catch(e){toast("Copie impossible : notez le code.")}}},"Copier")):null,
     h("div",{class:"fam-list"},...d.people.map(p=>{const k="rm:"+p.id;return h("div",{class:"fam-row"},
       h("span",{class:"fam-name"},av(p),p.name+(p.isAdmin?" · organisateur":""),p.hasCode?null:h("span",{class:"pill-off",text:"pas encore de code"})),
       h("span",{class:"fam-act"},
         S.ui.editCode!==p.id?h("select",{"aria-label":"Fête des mères ou des pères pour "+p.name,onchange:e=>act({type:"setParent",id:p.id,parent:e.target.value},e.target.value?p.name+" : "+OCC[e.target.value].label.toLowerCase()+".":"Réglage retiré pour "+p.name+".")},
           h("option",{value:"",text:"Pas de fête"}),h("option",{value:"meres",selected:p.parent==="meres",text:"Maman"}),h("option",{value:"peres",selected:p.parent==="peres",text:"Papa"})):null,
+        S.ui.editCode!==p.id?h("select",{"aria-label":"Vit en couple avec — "+p.name,onchange:e=>act({type:"setPartner",id:p.id,partner:e.target.value},e.target.value?p.name+" et "+pname(e.target.value)+" sont en couple.":p.name+" n'est plus en couple dans l'appli.")},
+          h("option",{value:"",text:"Pas en couple"}),...d.people.filter(x=>x.id!==p.id).map(x=>h("option",{value:x.id,selected:p.partner===x.id,text:"En couple avec "+x.name}))):null,
         p.id!==me.id&&S.ui.editCode!==p.id?h("button",{type:"button",class:p.hasCode?"":"primary",onclick:()=>{S.ui.editCode=p.id;S.ui.ecVal="";S.ui.lastCode=null;render();setTimeout(()=>{const i=$("ec-"+p.id);if(i){i.focus();i.select()}})}},p.hasCode?"Changer le code":"Donner un code"):null,
         p.id!==me.id&&S.ui.editCode!==p.id?h("button",{type:"button",class:"ghost danger",onclick:()=>{if(askConfirm(k))act({type:"removePerson",id:p.id},p.name+" a été retiré.")}},S.ui.confirm===k?"Confirmer":"Retirer"):null),
       S.ui.editCode===p.id?h("form",{class:"row-form ec-form",onsubmit:async e=>{e.preventDefault();const code=$("ec-"+p.id).value.trim();if(!/^[0-9]{4,12}$/.test(code)){toast("Le code doit faire 4 à 12 chiffres.");return}
@@ -603,8 +608,18 @@ setInterval(()=>{if(document.hidden)return;const a=document.activeElement;if(a&&
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()});
 
 const eur=n=>new Intl.NumberFormat("fr-FR",{style:"currency",currency:"EUR",maximumFractionDigits:n%1?2:0}).format(n);
-const giftsFor=pid=>S.d.gifts.filter(g=>g.for===pid&&!g.receivedAt);
-const receivedFor=pid=>S.d.gifts.filter(g=>g.for===pid&&g.receivedAt).sort((a,b)=>b.receivedAt-a.receivedAt);
+// Destinataires : la personne + son conjoint pour un cadeau partagé (couple qui vit ensemble).
+const recs=g=>[g.for,...(g.also||[])];
+const isRec=(g,id)=>recs(g).includes(id);
+const partnerOf=p=>p&&p.partner?S.d.people.find(x=>x.id===p.partner):null;
+const coupleName=g=>recs(g).map(id=>isMe(id)?"vous":pname(id)).join(" et ");
+// Choix « Pour qui ? » quand la personne vit en couple ; value "1" = cadeau pour le couple.
+const sharedSelect=(p,cur,mine,onchange)=>{const q=partnerOf(p);if(!q)return null;
+  return h("select",{name:"shared","aria-label":"Pour qui",onchange},
+    h("option",{value:"",selected:!cur,text:mine?"Pour moi":"Pour "+p.name+" seul(e)"}),
+    h("option",{value:"1",selected:!!cur,text:mine?"Pour nous deux (avec "+q.name+")":"Pour le couple ("+p.name+" et "+q.name+")"}))};
+const giftsFor=pid=>S.d.gifts.filter(g=>isRec(g,pid)&&!g.receivedAt);
+const receivedFor=pid=>S.d.gifts.filter(g=>isRec(g,pid)&&g.receivedAt).sort((a,b)=>b.receivedAt-a.receivedAt);
 const dateFr=ts=>new Date(ts).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"});
 
 function renderApp(){
@@ -626,9 +641,9 @@ function renderGifts(){
   const mine=isMe(p.id),all=giftsFor(p.id),f=concerne(p,S.ui.filter)||all.some(g=>g.occasion===S.ui.filter)?S.ui.filter:"",list=all.filter(g=>matchOcc(g,f));
   const total=list.reduce((s,g)=>s+(+g.price||0),0),taken=list.filter(g=>g.reservedBy).length;
   const old=panel.querySelector("form.add");const keep={};let focus=null;
-  if(old&&old.dataset.pid===p.id&&old.dataset.occ===S.occ){for(const n of ["title","link","price","note","occasion"])keep[n]=old[n].value;if(old.contains(document.activeElement))focus=document.activeElement.name}
+  if(old&&old.dataset.pid===p.id&&old.dataset.occ===S.occ){for(const n of ["title","link","price","note","occasion","shared"])if(old[n])keep[n]=old[n].value;if(old.contains(document.activeElement))focus=document.activeElement.name}
   const form=h("form",{class:"add"+(mine?"":" suggest"),onsubmit:async e=>{e.preventDefault();const f=e.target;const title=f.title.value.trim();if(!title)return;
-      const ok=await act({type:mine?"addGift":"suggest",for:p.id,title,link:f.link.value.trim(),price:f.price.value.replace(/[^\d,.]/g,""),note:f.note.value.trim(),occasion:f.occasion.value},mine?"Idée ajoutée à votre liste.":"Suggestion envoyée anonymement à "+p.name+".");
+      const ok=await act({type:mine?"addGift":"suggest",for:p.id,title,link:f.link.value.trim(),price:f.price.value.replace(/[^\d,.]/g,""),note:f.note.value.trim(),occasion:f.occasion.value,shared:!!(f.shared&&f.shared.value)},mine?"Idée ajoutée à votre liste.":"Suggestion envoyée anonymement à "+p.name+".");
       if(ok){const nf=$("gift-panel").querySelector("form.add");if(nf){nf.reset();nf.occasion.value=concerne(p,S.occ)?S.occ:""}}}},
     h("div",{class:"lbl"},ico(mine?"plus":"mask"),mine?"Ajouter une envie":"Suggérer une idée à "+p.name),
     mine?null:h("p",{class:"hint",text:p.name+" la recevra sans savoir qu'elle vient de vous, et choisira de l'ajouter à sa liste ou non."}),
@@ -642,19 +657,20 @@ function renderGifts(){
       p.parent==="meres"?h("option",{value:"meres",selected:S.occ==="meres",text:"Fête des mères"}):null,
       p.parent==="peres"?h("option",{value:"peres",selected:S.occ==="peres",text:"Fête des pères"}):null,
       h("option",{value:"",text:"Toutes les occasions"})),
-    h("div",{class:"row"},h("span",{class:"by",text:mine?"Visible par toute la famille":"Anonyme : personne ne saura qu'elle vient de vous"}),h("button",{class:"primary",type:"submit"},mine?"Ajouter l'idée":"Envoyer la suggestion")));
-  form.dataset.pid=p.id;form.dataset.occ=S.occ;for(const n in keep)form[n].value=keep[n];
+    h("div",{class:"row"},h("span",{class:"by",text:mine?"Visible par toute la famille":"Anonyme : personne ne saura qu'elle vient de vous"}),
+      h("span",{class:"acts"},sharedSelect(p,false,mine),h("button",{class:"primary",type:"submit"},mine?"Ajouter l'idée":"Envoyer la suggestion"))));
+  form.dataset.pid=p.id;form.dataset.occ=S.occ;for(const n in keep)if(form[n])form[n].value=keep[n];
   const items=list.slice().sort((a,b)=>(!!a.reservedBy-!!b.reservedBy)||((a.createdAt||0)-(b.createdAt||0))).map(g=>giftCard(g,mine));
   const fbtn=(v,label,icon)=>h("button",{type:"button","aria-pressed":f===v?"true":"false",onclick:()=>{S.ui.filter=v;render()}},icon?ico(icon):null,label,h("span",{class:"c",text:all.filter(g=>matchOcc(g,v)).length}));
   const bd=p.birthday?daysUntil(p.birthday):null;
-  const recues=mine?(d.suggestions||[]):[],envoyees=mine?[]:(d.sent||[]).filter(x=>x.for===p.id);
+  const recues=mine?(d.suggestions||[]):[],envoyees=mine?[]:(d.sent||[]).filter(x=>isRec(x,p.id));
   const suggBox=recues.length?[
     h("div",{class:"sugg-h"},ico("mask"),"Suggestions anonymes",h("span",{class:"c",text:recues.length})),
     h("p",{class:"sugg-note",text:"Quelqu'un de la famille pense que ces idées vous plairaient. Ajoutez celles qui vous tentent à votre liste."}),
     d.me.isAdmin?null:h("p",{class:"secret"},ico("lock"),h("span",{},h("strong",{text:"Bon à savoir : "}),"si vous acceptez une suggestion, vous ne pourrez plus l'effacer de votre liste. Seul "+adminName()+" pourra le faire.")),
     h("div",{class:"list"},...recues.map(x=>ideaCard(x,"gift sugg",h("div",{class:"acts"},
       h("button",{class:"primary",onclick:()=>act({type:"acceptSuggestion",id:x.id},"Ajoutée à votre liste."+(d.me.isAdmin?"":" Seul "+adminName()+" pourra l'effacer."))},"Ajouter à ma liste"),
-      h("button",{class:"ghost",onclick:()=>act({type:"declineSuggestion",id:x.id},"Suggestion écartée.")},"Non merci")),h("span",{class:"by",text:"Suggestion anonyme"}))))]:null;
+      h("button",{class:"ghost",onclick:()=>act({type:"declineSuggestion",id:x.id},"Suggestion écartée.")},"Non merci")),h("span",{class:"by",text:"Suggestion anonyme"+((x.also||[]).length?" · pour "+coupleName(x):"")}))))]:null;
   const sentBox=envoyees.length?[
     h("div",{class:"sugg-h"},ico("mask"),"Vos suggestions en attente",h("span",{class:"c",text:envoyees.length})),
     h("p",{class:"sugg-note",text:p.name+" ne les a pas encore ajoutées ni écartées. Une fois ajoutées, elles apparaîtront dans sa liste."}),
@@ -678,18 +694,19 @@ function ideaCard(g,cls,actions,byline){
   const link=/^https?:\/\//i.test(g.link||"")?h("a",{href:g.link,target:"_blank",rel:"noopener noreferrer",text:(()=>{try{return new URL(g.link).hostname.replace(/^www\./,"")}catch(e){return "Voir le lien"}})()}):null;
   const o=OCC[g.occasion];
   return h("article",{class:cls},
-    h("div",{class:"title"},h("span",{text:g.title}),o?h("span",{class:"tag"},ico(o.icon),o.label):null),
+    h("div",{class:"title"},h("span",{text:g.title}),o?h("span",{class:"tag"},ico(o.icon),o.label):null,
+      (g.also||[]).length?h("span",{class:"tag duo"},ico("duo"),"Pour "+coupleName(g)):null),
     h("div",{class:"price",text:g.price?eur(+g.price):""}),
     g.note||link?h("div",{class:"note"},g.note||"",g.note&&link?" · ":"",link):null,
     h("div",{class:"foot"},h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},byline),actions));
 }
 function editForm(g){
   const p=S.d.people.find(x=>x.id===g.for)||{},me=S.d.me,lockTitle=g.fromSuggestion&&!me.isAdmin;
-  const v=S.ui.editVals||(S.ui.editVals={title:g.title,link:g.link||"",price:g.price!=null?String(g.price).replace(".",","):"",note:g.note||"",occasion:g.occasion||""});
+  const v=S.ui.editVals||(S.ui.editVals={title:g.title,link:g.link||"",price:g.price!=null?String(g.price).replace(".",","):"",note:g.note||"",occasion:g.occasion||"",shared:(g.also||[]).length?"1":""});
   const inp=(name,attrs)=>h("input",Object.assign({name,value:v[name],oninput:e=>{v[name]=e.target.value}},attrs));
   const close=()=>{S.ui.edit=null;S.ui.editVals=null;render()};
   return h("form",{class:"edit-form",onsubmit:async e=>{e.preventDefault();if(!v.title.trim())return;
-      if(await act({type:"editGift",id:g.id,title:v.title.trim(),link:v.link.trim(),price:v.price.replace(/[^\d,.]/g,""),note:v.note.trim(),occasion:v.occasion},"Idée modifiée."))close()}},
+      if(await act({type:"editGift",id:g.id,title:v.title.trim(),link:v.link.trim(),price:v.price.replace(/[^\d,.]/g,""),note:v.note.trim(),occasion:v.occasion,shared:!!v.shared},"Idée modifiée."))close()}},
     h("div",{class:"lbl"},ico("pencil"),"Modifier l'idée"),
     inp("title",{class:"t",maxlength:"120",required:true,"aria-label":"Idée cadeau",readonly:lockTitle,title:lockTitle?"Le titre d'une suggestion acceptée ne peut pas changer":null}),
     inp("link",{placeholder:"Lien (facultatif)",type:"url",maxlength:"500","aria-label":"Lien"}),
@@ -701,6 +718,7 @@ function editForm(g){
       p.parent==="meres"||v.occasion==="meres"?h("option",{value:"meres",selected:v.occasion==="meres",text:"Fête des mères"}):null,
       p.parent==="peres"||v.occasion==="peres"?h("option",{value:"peres",selected:v.occasion==="peres",text:"Fête des pères"}):null,
       h("option",{value:"",selected:!v.occasion,text:"Toutes les occasions"})),
+    h("div",{class:"row"},sharedSelect(p,v.shared,isMe(p.id),e=>{v.shared=e.target.value})),
     h("div",{class:"row"},h("span",{class:"by",text:lockTitle?"Le titre d'une suggestion acceptée ne change pas ; le reste peut être précisé.":"Modifiable tant que personne n'a décidé de l'offrir."}),
       h("span",{class:"acts"},h("button",{type:"button",class:"ghost",onclick:close},"Annuler"),h("button",{class:"primary",type:"submit"},"Enregistrer"))));
 }
@@ -708,7 +726,7 @@ function receiveForm(g,mine){
   const p=S.d.people.find(x=>x.id===g.for)||{},close=()=>{S.ui.recv=null;render()};
   const sel=h("select",{"aria-label":"Qui l'a offert"},
     h("option",{value:"auto",text:"Je ne sais pas / quelqu'un hors de la famille"}),
-    ...S.d.people.filter(x=>x.id!==g.for).map(x=>h("option",{value:x.id,text:x.name+(isMe(x.id)?" (moi)":"")})));
+    ...S.d.people.filter(x=>!isRec(g,x.id)).map(x=>h("option",{value:x.id,text:x.name+(isMe(x.id)?" (moi)":"")})));
   return h("form",{class:"recv-form",onsubmit:async e=>{e.preventDefault();
       if(await act({type:"markReceived",id:g.id,givenBy:sel.value},mine?"Coché ! Il rejoint vos cadeaux reçus.":"Coché comme reçu par "+p.name+".")){S.ui.recv=null;render()}}},
     h("div",{class:"lbl"},ico("check"),mine?"Vous avez reçu « "+g.title+" » ?":p.name+" a reçu « "+g.title+" » ?"),
@@ -741,7 +759,7 @@ function giftCard(g,mine){
     !mine&&isMe(g.reservedBy)?h("button",{class:"primary",onclick:()=>{const k2="got:"+g.id;if(askConfirm(k2))act({type:"markReceived",id:g.id},"Bravo ! Le cadeau est coché comme offert.")}},ico("check"),S.ui.confirm==="got:"+g.id?" Confirmer : c'est offert":" C'est offert"):null,
     canEdit?h("button",{class:"ghost",onclick:()=>{S.ui.edit=g.id;S.ui.editVals=null;render();setTimeout(()=>{const f=document.querySelector("form.edit-form input:not([readonly])");if(f)f.focus()})}},ico("pencil")," Modifier"):null,
     canDel?h("button",{class:"ghost danger",onclick:()=>{if(askConfirm(k))act({type:"deleteGift",id:g.id},"Idée supprimée.")}},S.ui.confirm===k?"Confirmer la suppression":"Supprimer"):null);
-  const by=g.fromSuggestion?"Suggestion acceptée"+(mine&&!me.isAdmin?" · seul "+adminName()+" peut l'effacer":""):g.addedBy===g.for?(mine?"Mon idée":"Son idée"):"Idée de "+pname(g.addedBy);
+  const by=g.fromSuggestion?"Suggestion acceptée"+(mine&&!me.isAdmin?" · seul "+adminName()+" peut l'effacer":""):isMe(g.addedBy)?"Mon idée":g.addedBy===S.sel?"Son idée":"Idée de "+pname(g.addedBy);
   return ideaCard(g,"gift"+(g.reservedBy&&!mine?" taken":""),actions,[status,h("span",{class:"by",text:by})]);
 }
 refresh();
